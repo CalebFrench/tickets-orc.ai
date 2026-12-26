@@ -1,0 +1,45 @@
+---
+id: give-status-a-header-row-5d1e4f9d
+agent: human
+priority: 5
+---
+# give status a header row
+
+## Description
+
+`orc.ai status <bucket>` prints one line per task and nothing above them, so a person reading it has to
+work out from the widths and the content what each column is - and the columns are not self-evident: an
+id, an agent, a run id, a log size and a log age, with a "waiting on …" tail on the lines that have one.
+
+It should print a header line naming them.
+
+## Acceptance criteria
+
+- `status <bucket>` prints exactly one header row above the tasks, with a column for each field it
+  prints: the task, its agent, the run in flight, the size of the newest log, how long ago that log was
+  written, and the dependencies a waiting task is held by.
+- **The header matches the form being printed.** `status -all` (the cross-project view) puts `PROJECT`
+  first and the working directory's project view does not; whichever shape is printed, its header is the
+  one above it, and the two never disagree about a column's name.
+- The header aligns with the columns below it, which the tabwriter already does for the rows, so the
+  heading and the values line up without a second layout pass.
+- A bucket with no tasks prints the header and nothing else, then the existing "no task in …" message;
+  a header with no rows reads as an empty table rather than an error.
+- The summary form of `status`, the bucket list and the counts are unchanged: this is the one-line-per-
+  task view only.
+- Tests: a bucket with two tasks has the header once, as its first line, with the expected headings; a
+  bucket with no tasks still prints it; and the existing assertions about row content are updated where
+  they counted lines.
+
+## Plan
+
+One `fmt.Fprintln(tw, …)` before the loop in `printTasks`, with the same tab-separated shape the rows
+use. Headings in the same order the columns print: `TASK`, `AGENT`, `RUN`, `LOG SIZE`, `LOG AGE`,
+`WAITING ON` - the last one only meaningful on the lines that carry it, which a tabwriter handles by
+leaving it out of the shorter rows; and `PROJECT` ahead of `TASK` in the `-all` view, which is one more
+field for the same row and no second layout.
+
+## Notes
+
+Out of scope: a `--no-header` flag or a machine-readable format. If a script wants the rows, `status`
+already prints one task per line and the header is one more line to skip.

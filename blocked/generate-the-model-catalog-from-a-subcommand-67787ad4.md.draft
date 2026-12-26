@@ -1,0 +1,79 @@
+---
+id: generate-the-model-catalog-from-a-subcommand-67787ad4
+agent: human
+priority: 5
+---
+# generate the model catalog from a subcommand
+
+## Description
+
+`serve` builds the agent model catalog before it binds the port: it reads `docker.modelBaseURL`,
+queries `<base>/v1/models`, refuses to start if any agent's model is not served, and writes the
+catalog where `docker.modelsConfig` (or `docker.agentDir`) says. That makes the router a startup
+dependency of a program whose job is to run containers, and it makes a machine with no router
+unable to start at all - the review of `declarative-container-mounts` walked into exactly that,
+with a config that mounts a catalog nothing would ever write.
+
+One server watching several projects makes that worse rather than better: the catalog is written per
+project's `agentDir`, so a router that is down when the server starts marks *every* project invalid at
+once, and the server does nothing until the router comes back and somebody refreshes.
+
+Move it out: a subcommand that takes the URL and writes the catalogs, and a `serve` that neither
+queries the router nor validates models against it.
+
+## Acceptance criteria
+
+- A subcommand generates the catalog: the base URL is an argument, not a config key, and the
+  output is `<docker.agentDir>/models.json` - the directory the server already writes into and the
+  one `config.yaml` mounts at `/tmp/.pi/agent/models.json`. Two places name that path today and both
+  have to keep saying the same thing; if the config mounts a file the subcommand never writes, the
+  mount is what fails, at startup, naming the path.
+- **With several projects, it writes one catalog per project**: the same content into each project's
+  `agentDir`, because that is one file per tree that the container mounts and nothing shares it. A
+  project whose directory cannot be written is named and the rest are written; the exit code is
+  non-zero if any failed.
+- The subcommand still validates: every model named in `agents:` must be in the catalog it just
+  wrote, and the error names the agent and the model when one is not. Per project, since two projects
+  may name different models.
+- `serve` starts with no router reachable, with no catalog on disk, and with a catalog that is
+  stale. None of those stop it from binding the port or claiming tasks.
+- **Nothing is fatal for a project whose model is not served.** That case stops being a startup
+  refusal here and becomes what `a-project-that-is-not-fully-watched` defines: the project is warned
+  about and marked invalid, the others serve, and it is re-checked on refresh. This ticket must leave
+  the loader with that shape rather than introducing a second opinion about it.
+- `docker.modelBaseURL` is gone from the config, and no code path reads a URL from config.
+- If `serve` has something to say about a missing catalog - a line in the log, once, at startup -
+  it says it without failing.
+- The write is the same shape as today: the catalog declares every provider at the base URL, and
+  the file lands where the container mounts it.
+- Tests: the subcommand's URL parsing, its validation refusal, and one write per project in
+  `server.projects` with one project unwritable naming itself and not stopping the others; and a
+  serve test that starts and reaches the mailbox with no catalog present. A project whose model is
+  missing is the invalid-project test's business, not this ticket's.
+
+## Plan
+
+Lift `writeModelsConfig` out of `main.go` into a command beside `task` and `serve`, with the URL as
+its argument instead of `cfg.Docker.ModelBaseURL`, and take the startup call out of `serve`.
+
+## Notes
+
+**Order against the server ticket.** If `serve-every-project-from-one-server` lands first, `serve` keeps
+writing a catalog per project at startup until this ticket removes it; if this one lands first, the
+startup call goes and every project writes its catalog by hand for a while. Either order works, and
+neither needs the other's code - but the *invalid* rule above belongs to the other ticket, and this one
+only has to stop the loader from being fatal about a missing model.
+
+What it costs, and it is worth saying out loud: nothing refreshes the catalog when the router's
+models change or when an agent's model is edited. That becomes a step in the workflow -
+regenerate after either - instead of something the server does behind your back. A machine that
+forgets the step sees the model list it had at generation time, which is a config error like any
+other.
+
+## Open questions
+
+The name: `models`, `catalog`, or `agents models`. It writes one file for one purpose, so the
+shortest thing that is unmistakable.
+
+Whether `serve` should notice the file's age at all. Silence is honest and simple; a single line
+saying when the catalog was written is cheap and would have saved this evening's confusion.

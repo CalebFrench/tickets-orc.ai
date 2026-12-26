@@ -1,0 +1,49 @@
+---
+id: drop-what-the-tmpfs-made-unnecessary-d4763833
+agent: human
+priority: 5
+---
+# drop what the tmpfs made unnecessary
+
+## Description
+
+Two things exist only because pi's agent directory used to be read-only, and both may now be dead:
+
+1. The `Dockerfile` creates `/tmp/.pi/agent` and chmods it 777, so that pi had a writable agent
+directory at all. The config now mounts a tmpfs at that same path, which hides whatever the image
+put there - so the `RUN` line may be buying nothing on every image build.
+2. Every run passes `--approve`, which answers pi's project-local trust question without a prompt.
+It went in because pi died on a trust lock before it could ask, when the agent directory was
+read-only; with a writable agent directory it may be unnecessary, and it is a trust switch on
+every container that nobody chose deliberately.
+
+Find out, then delete whichever is dead.
+
+## Acceptance criteria
+
+- An agent container starts and reaches its provider check (or better, a real run works) with the
+  `Dockerfile` `RUN` line removed and the tmpfs mount still in place. If it does, the line goes.
+- An agent container starts and runs with `--approve` removed, with no prompt, no hang, and no
+  trust error in the log. If it does, the flag goes.
+- If either is still needed, the comment beside it says why, in terms of what actually happens
+  rather than what used to.
+- The image is rebuilt once at the end, and a real run is done after it, so the evidence is a run
+  and not a reading of the code.
+- `TestContainerSpecIdentityAndPiState` stops asserting a flag that no longer exists, and asserts
+  the absence explicitly if the point is worth pinning at all.
+
+## Plan
+
+Try them one at a time, in containers, with a bogus provider so a failure is quick and obvious -
+`--provider nope` reaches the same start-up point the existing checks use. `--no-session` stays
+until something shows it is unnecessary too, and that is a separate question: it is about session
+files, not about the trust lock.
+
+The tmpfs is the thing to try first, since the `Dockerfile` line is the cheaper of the two to
+remove and the more likely to be dead.
+
+## Notes
+
+If both go, the container's start-up path is: `HOME=/tmp`, a tmpfs at `/tmp/.pi/agent`, three
+read-only files inside it, and no image-side preparation at all - which is a simpler story to tell
+than the one in the code tonight.

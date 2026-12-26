@@ -1,0 +1,164 @@
+---
+id: interactive-task-monitor-5df169ac
+agent: human
+priority: 6
+depends-on: [status-shows-the-mailbox-at-a-glance-18281fba]
+---
+# interactive task monitor
+
+## Description
+
+`orc.ai -i` opens a bubbletea view of the mailbox: tasks on the left, what we know about
+the selected one on the right, live. It is a monitor. It starts nothing, changes nothing,
+and works whether or not a server is running, because everything it shows is either a
+filename, a log file, or a container label.
+
+## Acceptance criteria
+
+- `orc.ai -i` and `orc.ai --interactive` open the view; `-i` with a subcommand is refused
+  with the usage text rather than opening anything.
+- **It shows one project, chosen the way every command chooses one**: the working directory, or `-C`.
+  `-i -all` shows every project in `server.projects`, with the project as a heading over each group, so
+  a machine running one server for several trees has one view of them. Until the multi-project tickets
+  land, `-all` is the working directory's project and no more, which is the same thing with a smaller
+  list.
+- Left pane lists every task in `blocked/` and `active/`, grouped `blocked`, `active`,
+  `queued`, `draft`, `complete`, and within a group by priority then alphabetically. The
+  `complete` group is empty until `workflows-choose-the-next-stage-575d11c3` gives anything the
+  job of writing there; the group exists so it is not a surprise later.
+- A task that appears while the view is open is added at the bottom with a `+` in the
+  gutter. Nothing moves and nothing disappears until `r`, which re-snapshots, re-sorts
+  and clears the marks.
+- Selecting a task shows the fields below, and the container field comes from Docker
+  labels, not from the file's suffix: a `.wip` with no matching container says `none`.
+- The log pane always shows the last N rendered lines of the selected task's current (or
+  newest) run log and grows and shrinks with the terminal, minimum 5 lines. It is not
+  scrollable.
+- The whole view is read-only: no rename, no send, no container touched, verified by
+  running it against a mailbox with work in flight and seeing `git status` and the
+  mailbox unchanged.
+
+## Plan
+
+**Entry.** `-i/--interactive` on the root command, mutually exclusive with a subcommand.
+Config loads the same way every other command loads it now: the machine's layer, then the project's -
+which is the working directory or `-C` - and the same failures exit with the same messages rather than
+opening a TUI that shows nothing. It does not load config the way `serve` loads it, because `serve` reads
+`server.projects` and this reads one project.
+
+**State, read from disk.** A task's state is its path: `blocked/<id>.md` is blocked,
+`blocked/<id>.md.draft` is a draft, `active/<id>.md` is queued, and
+`active/<id>.<run id>.md.wip` is active with that run id. Use the `task` package for
+this - `Stem`, `RunFromName`, `IsTask`, `mailbox.taskExt` - rather than a second parser.
+Run times and exit codes come from the frontmatter history; the log path is
+`<agent.logDir>/<task id>/<agent>-<run id>.log`.
+
+That reading is only true once `queued-tasks-should-not-look-like-running-ones-f22dc0f2` lands:
+today a task waiting for a slot is also `.wip`, with no container, so it would show as active with
+`container none` - the stranded case this ticket deliberately leaves out. Build against the rule
+above, and know that on today's tree a queued task looks the same as a stuck one.
+
+**Labels first, in their own commit.** The detail pane says what a run was started with,
+and config can change underneath a running container, so provider and model have to come
+from the container. Add two more to the set `containerSpec` already writes:
+
+    managed-by, ai.orc.run, ai.orc.task, ai.orc.agent, ai.orc.provider, ai.orc.model
+
+Extend `src/docker/labels_test.go` to check they survive to the daemon. No workMode label:
+nobody reads it, and a label earns its place by being read. The `agent` field below depends on
+this landing first, since it is the only reader of the two new ones.
+
+**Layout.** List on the left, detail on the right. Detail is a label column, then the
+body, then the log pinned to the bottom:
+
+```text
+    agent  coder (Qwen3.8-27B-GGUF@llama.cpp) | 6b239916dea9
+   status  p5 | active
+     path  tickets/active/watch-task-…-1ae4cd69.6b239916dea9.md.wip
+container  running c9f2a1b3d4e5
+  started  21:50:59
+    ended        - | 2m11s | exit -
+```
+
+And finished:
+
+```text
+  started  21:50:59
+    ended  21:52:10 | 2m11s | exit 0
+```
+
+One field per line, labels right-aligned and padded to the longest (`container`), values
+starting in one column:
+
+- `id` the filename stem.
+- `agent` name, `(model@provider)` inside the parentheses, and the run id after a ` | `.
+  All three come from the labels of the container for that run. A missing piece is left
+  out rather than guessed at - `coder (model) | 6b23…` if the provider label is absent,
+  `coder | -` with no container, `-` if there is no agent at all. Never a config lookup:
+  nothing in this pane should be something the config says might be true.
+- `status` priority as `p5`, then the state word, ` | ` between them.
+- `path` the file, relative to the working directory the monitor was started in.
+- `container` `running <12 hex>` | `exited <12 hex>` | `none`, from
+  `docker ps -a --filter label=ai.orc.run=<run id>`.
+- `started` `%-H:%M:%S` of the run's start, `-` if never run.
+- `ended` three parts separated by ` | `: end time in the same `%-H:%M:%S`, 8 characters
+  wide, so the separators line up whether or not there is an end; the run's length, which
+  is computable while it runs; and the exit code, which is written as it comes - `exit 0`,
+  `exit 137`, `exit -` - with no padding, because nothing follows it and there is no
+  column to line up. The time field is the one that is right-aligned, so a run in flight
+  ends its time field with a dash at the right edge, `        - |`, rather than a dash
+  followed by padding. A run in flight is
+  `-        | 2m11s | exit   -`.
+
+Every line stays present with `-` in the empty slots. A detail pane that changes height
+when a task starts is harder to watch than one with a gap in it.
+
+Below that, the whole task body under a `body` caption, then the run log under a `log`
+caption that carries its line count, `log (last 12 lines)`, or `log (none)`. Both panes
+are re-rendered rather than appended to, so they show the latest content and never a
+buffer you are scrolling. Body and log split whatever height is left; the log keeps a
+minimum of 5 lines, and when the terminal is too short for both, the top block scrolls
+while body and log stay where they are.
+
+**Keys.** These are all of them:
+
+| key | action |
+|---|---|
+| `j`, down | one task down |
+| `k`, up | one task up |
+| `g`, `G` | first task, last task |
+| `r` | re-snapshot mailbox and containers, re-sort, clear the `+` marks |
+| `?` | help overlay |
+| `q` | quit |
+| `ctrl+c` | quit, exactly the same exit |
+
+The selection survives `r`. Re-sorting moves rows, so the cursor follows the selected
+task id rather than the row number, and when that id has gone - the task was claimed and
+renamed while you were looking at it - the cursor stays on the row it vacated instead of
+jumping to the top of the list.
+
+Nothing prompts on quit and there is nothing to confirm: the view writes no file and
+touches no container, so leaving it cannot lose anything. Whichever key ends it, the
+watchers and the log tailing stop with the program and the terminal comes back as it was
+found.
+
+**Updating.** fsnotify on the three mailbox directories and on the log directory, plus a
+poll of the labelled containers every couple of seconds - Docker has no reason to tell us
+a container exited. Events add to the list; the poll only replaces what the container
+field says. Debounce the mailboxes the way the watcher does, because a claim is two
+renames and an editor saves by writing twice.
+
+## Out of scope
+
+**Starting the server.** The TUI monitors. Whether it should own a server process -
+stderr in a strip, restart on death, refuse when the port is already answering - is a
+later ticket with its own decisions.
+
+**Actions.** No sending, routing, editing or cancelling from the view, so no `e`, `s` or
+`l` keys yet either.
+
+**Stuck tasks.** A `.wip` with `none` beside it is exactly the stranded case, and this
+ticket only makes it visible. Recovering it belongs with the cleanup command.
+
+**Remote servers.** Everything is read from the local filesystem and the local Docker
+daemon.
