@@ -2,7 +2,7 @@
 id: give-task-new-a-ticket-body-0fe3acf4
 agent: review
 priority: 5
-decisions: 1
+decisions: 2
 history:
   - {run: 0ddd8d5df128, agent: coder, start: "2026-12-29T03:00:03.750399892Z", end: "2026-12-29T03:02:08.443124817Z",
     exit: 143, cancelled: true}
@@ -16,6 +16,8 @@ history:
     exit: 0}
   - {run: e0b7064e7f78, agent: review, start: "2026-12-29T06:24:50.869068565Z", end: "2026-12-29T10:27:51.423183139Z",
     exit: 143, timeout: 4h0m0s}
+  - {run: 5e5ec8c99eca, agent: review, start: "2026-12-29T23:25:49.289019481Z", end: "2026-12-29T23:43:50.862328632Z",
+    exit: 0}
 ---
 # give task new the ticket's text
 
@@ -235,3 +237,61 @@ Timed out after 4h0m0s of wall clock, against the 4h0m0s deadline agents.review.
 Agent: review
 Run: e0b7064e7f78
 Log: /home/cfrench/src/orc.dev/orc.ai/logs/give-task-new-a-ticket-body-0fe3acf4/review-e0b7064e7f78.log
+
+---
+
+## Note from the operator
+
+The last review run of this ticket spent its four hours driving the built binary end to end in
+/tmp and appended nothing, so the deadline found an empty submission and the ticket came back for
+nobody. Write the verdict first and submit it, then keep verifying and append what you find.
+Review is worth doing; a review that ends unsubmitted is a review that did not happen.
+
+---
+
+# review - 5e5ec8c99eca
+
+## Review of `give-task-new-a-ticket-body-0fe3acf4` — take it as it stands
+
+**Verdict up front: I would take this.** The feature meets every acceptance criterion, the one factual error the previous review flagged has been corrected in the prose and now rests on a test that pins the corrected claim, everything builds clean, and the only two suite failures are environmental and provably unrelated. No blocking findings; the non-blocking notes at the end are for the next agent's eye, not reasons to send it back.
+
+### What I ran, and the state of the tree
+
+/work is mounted read-only (`ro,relatime`; a `touch /work/.wtest` answers "Read-only file system"), so nothing I ran could fingerprint it. All builds and tests ran in a `/tmp` copy; an independent probe went in a second copy. After everything, /work holds exactly the six modified files (`src/cmd_task.go`, `src/cmd_task_body_test.go`, `src/task/frontmatter_test.go`, `src/task/new.go`, `src/task/plan_test.go`, `src/task/templates/new.md.tmpl`), `bin/` still empty, mtimes unchanged from my first scan. Git history is unreachable from this container (`/repo.git` and the gitdir the worktree pointer names do not exist), so "what changed" is established by mtime and matches the submission's list exactly; nothing outside the ticket's blast radius was touched. The sixth file (`task/frontmatter_test.go`, test-only) is beyond the ticket's letter and was disclosed with its reason — it pins the fact the corrected comment rests on, which is squarely the fifth acceptance criterion's subject.
+
+From `src/` in the copy:
+
+- `gofmt -l .` — nothing. `go build ./...`, `go vet ./...` — clean.
+- The 21 main-package tests the change adds (`TestTicketBodyText*`, `TestStdinIsTerminal`, `TestWriteTaskDraftBody*`, `TestTaskNew*` incl. the child-process command-level ones) — all pass, and pass under `-race`. `TestParseClosesTheHeaderAtItsOwnLine`, `TestHasPlan`, `TestWithPlan`, `TestNewTicketBody*` in `./task` — pass, also under `-race`.
+- Full `go test -count=1 ./...` — 236s. The only failures are `TestBuiltBinaryCarriesTheStamp` (`version_test.go:124: git rev-parse HEAD: exit status 128`) and `TestSuitePassesUnderAmbientGitEnv`, whose captured inner output I checked: exactly one inner FAIL, the stamp test, for that same reason. Both are the container's dangling worktree pointer, not this change — the stamp test's skip condition is that `../.git` *exists*, and here it exists as an unresolvable file; the deploy check that runs it has a real repository, and the merge check mounts the tree read-only where `treeTakesABinary` skips it anyway. `./docker` and `./task` ok.
+- An independent probe (my own program, separate copy) re-measured the central claim the prose now makes: `task.Parse(task.Encode(h, body))` returns the encoded header (`coder`/`5`) and the body byte-identical for a full spoofed `---` block, the lone `---` with and without newline, a `--- ` trailing-space variant, the CRLF variant, and a mid-body rule. Direct `ParseFrontmatter` likewise closes the header at the header's own line. The corrected comments, usage text and refusal message are now factually true, and the new test asserts exactly that.
+
+### Acceptance criteria, one at a time
+
+1. **stdin when not a terminal; `-body path`; neither required** — `ticketBodyText` (cmd_task.go:736) reads stdin only when `!tty`, reads the file when `-body` names one, and both are optional. Tested at unit level in each source/tty combination and end to end in a child with real descriptors. Met.
+2. **A terminal `task new <name>` does exactly what it does today** — with `tty` true stdin is never read, nil text yields `NewTicketBody`; `TestTaskNewOnATerminalWritesTodaysTemplate` runs the line with no stdin (`/dev/null`, the documented terminal-shaped answer) and compares the draft body against the rendered template byte for byte; `TestNewTicketBodyIsTheTemplatePlusThePlanSection` reads the embedded template back and pins that the render is the template plus `PlanSection` under one blank line. One honest limit, environmental and worth knowing: git is unreachable here, so the template file's *pre-change* bytes cannot be diffed; identity rests on the separator logic reproducing exactly one blank line, on real ticket files in the live format (this ticket among them) showing `## Plan` with one blank line above and the same placeholder text as `PlanSection`, and on the previous review's independent check of the template edit. I consider the inference solid. Met.
+3. **Text becomes the body, frontmatter above, `## Plan` below** — `writeTaskDraftBody` + `task.WithPlan`; `TestWriteTaskDraftBodyKeepsTheTextByteForByte` proves a CRLF/unicode body survives verbatim with the header above and the section below, and `TestWithPlan` pins that nothing is trimmed (a `---` refusal notwithstanding, nothing is escaped or reflowed either). Met.
+4. **`-agent`/`-priority` land in a body write** — tested at writer level (parsed header and literal `agent: coder` / `priority: 2` in the file) and through a child command line. Met.
+5. **A body whose first line is `---`** — refused from both sources with exit 2 before anything is written, naming the source, with reason and remedy. The refused set (`---`, `---`+CR, lone `---` with no newline) matches `ParseFrontmatter`'s delimiter rule exactly — I checked the parser line by line and confirmed with the probe — and the accepted set (`----`, `-- - x`, `# --- …`, mid-text `---`) keeps horizontal rules legal. The ticket allowed "say which it is, refuse it, or escape it"; refusal is chosen and the reason stated in the message, the comments, and `-h` is now *true*: this program's reader closes the header at its own delimiter, the ticket is still claimed by the agent given, and what a second delimiter line costs is every other reader's guess. `TestParseClosesTheHeaderAtItsOwnLine` locks that fact in the package that owns the parser. Met, and the previous review's one flaw is genuinely fixed rather than papered over.
+6. **All-or-nothing by the existing route** — bytes go to `<id><ext>.frozen` with `O_EXCL` and publish through the mailbox's own `unfreeze` — one rename within one directory, the same editing-name/one-rename mechanism `moveTask` uses; I verified `unfreeze` refuses a standing target and `freeze` indeed renames an existing file, so the stated reason for borrowing the name-and-publish half rather than `freeze` itself is correct. Write, close and refused-publish paths each remove the frozen file; tests cover the refused publish (pre-existing draft untouched, mailbox holds it alone) and a mailbox path that is a file (file unchanged). Met.
+7. **Long text warns to stderr, truncates nothing** — 64 KiB tested exactly at the boundary (silent at and under; warning naming source, byte count and threshold above; every byte written), unit and command level. The usage text's "65536" matches `maxSaneTicketBytes` and the strict `>` comparison. Met.
+8. **The listed test cases** — every named case exists and passes: piped body, `-body` file, the two together refused under a rule stated in the usage text and the function comment (contents decide, not flags — an empty `-body` beside a pipe is one source), terminal-with-no-body yielding today's template, the `---` refusals, CRLF+unicode byte-for-byte, `-agent`/`-priority` on a body write, and the halfway-failure case. Met.
+
+### Correctness beyond the criteria
+
+`opensOnFrontmatter` is exactly the parser's delimiter rule (a `---` first line, CR allowed) — wider would refuse a rule, narrower would leak the delimiter on a Windows body; the refusal of the lone newline-less `---` is right because `WithPlan` gives it a newline before anyone reads the file back. `HasPlan`/`WithPlan` match their documented tables including CRLF, trailing spaces and already-planned bodies. The `writeTaskDraft` wrapper leaves every existing caller's behavior intact (all non-`taskNew` callers are tests; the pre-existing refuse-a-second-draft expectation still holds via `O_EXCL` on the frozen name). The `O_EXCL`-on-frozen message "is already being edited" covers a stale `.frozen` left by a crashed run — same convention `freeze` uses, so at least it is the house convention.
+
+### Style
+
+Consistent with the codebase: doc comments that name the failure mechanism and the remedy, sentence-case test names that read as claims, the existing `usageChild`/`newProjectPair` harnesses reused rather than re-invented, refusal messages naming flag, file and remedy the way the other task commands do. The rewritten `---` prose in all four places (function comment, refusal message, `opensOnFrontmatter` comment, `taskUsage`) is coherent with each other and with the new test's comment — I checked they tell the same story.
+
+### Minor, non-blocking, for the next agent
+
+- `ticketBodyText` drains stdin even when `-body` already holds text, before deciding the refusal. A caller with `-body` and a never-closing pipe on stdin would hang. It follows from the stated "contents decide" rule and every tested caller closes or is `/dev/null`; noting it, not faulting it.
+- `HasPlan` matches `## Plan` on a line inside a fenced code block, so a body merely *quoting* the heading skips gaining a trailing section. Matches the stated "comes back untouched" intent; fine as designed.
+- `TestWriteTaskDraftBodyWithoutTextIsTodaysTemplate` and `TestTaskNewOnATerminalWritesTodaysTemplate` compare against `NewTicketBody(..., Now: time.Now())`; deterministic only because the template renders no `.Now`. If the template ever stamps a time, these two become flaky.
+- The mid-content `f.Write` failure route is not induced by a test (only close and publish failures are); it is three lines visibly symmetric with the close route.
+
+### For the commit run
+
+Everything is uncommitted and should be committed as the six files above. When `checks.run` executes, the stamp test will fail in an agent container the same way it did here — `git rev-parse: exit status 128` from a worktree gitdir that exists only on the host — and `TestSuitePassesUnderAmbientGitEnv` inherits that single failure. I confirmed on the merged-equivalent tree that it is the *only* inner failure; it is the environment, not this change.

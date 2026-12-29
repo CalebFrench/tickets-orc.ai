@@ -76,6 +76,16 @@ not a feature.
   no timeout; and one test per tool against the real command path, so a tool cannot drift from its
   command without a failure.
 
+## Carried forward from review 54665102ceb0 of `limit-project-add-to-a-root`
+
+That ticket merged at `279a610` and left the networked rules as a seam rather than wiring them, so
+`project_add` here is **`addProjectUnder(dir, networkedProjectAdd)`** and not `addProject` - the
+latter is the keyboard rules, with neither the roots gate nor the gate on a directory that holds no
+`config.yaml`. It has to call `.acceptingDefaultMailbox()` and put `res.DefaultMailbox` in the
+result text, and it has to surface `res.Mailbox.ConfigProblem`: a directory whose `config.yaml`
+exists but will not load is deliberately *not* refused by `gateProjectConfig`, so without that the
+"we gave you a default mailbox" surprise reaches whoever is reading the message through a side door.
+
 ## Plan
 
 _Agents append their results here as they work._
