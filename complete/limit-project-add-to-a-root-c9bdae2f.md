@@ -2,7 +2,7 @@
 id: limit-project-add-to-a-root-c9bdae2f
 agent: review
 priority: 5
-decisions: 1
+decisions: 2
 history:
   - {run: 4dd67a909abf, agent: coder, start: "2026-12-29T03:02:08.401920615Z", end: "2026-12-29T03:05:07.824723176Z",
     exit: 0}
@@ -11,6 +11,8 @@ history:
   - {run: f0d988f60843, agent: review, start: "2026-12-29T05:13:44.636529931Z", end: "2026-12-29T05:31:57.40647248Z",
     exit: 0}
   - {run: a05d2e0e4b7f, agent: coder, start: "2026-12-29T06:24:49.371059167Z", end: "2026-12-29T06:50:17.93265095Z",
+    exit: 0}
+  - {run: 54665102ceb0, agent: review, start: "2026-12-29T06:50:19.212068409Z", end: "2026-12-29T06:59:09.987681674Z",
     exit: 0}
 ---
 # limit project add to the directories projects live in
@@ -200,3 +202,51 @@ There is **no networked `project add` endpoint in this tree** yet — the only M
 - The endpoint must also surface `res.Mailbox.ConfigProblem`: a directory holding a config that *exists but will not load* is not gated by `gateProjectConfig` (that is a broken-file, not a no-yet-written-file), so reporting `ConfigProblem` is needed or the same "default mailbox surprise" reaches a message-reader through that side door.
 
 Nothing was committed; the tree is left with the changes in place for the commit agent (same seven files the prior submission named, plus the three doc-comment fixes in `config.go`, `config_levels_test.go`, `cmd_project.go`).
+
+---
+
+# review - 54665102ceb0
+
+# Review: `server.projectsRoots` (limit project add to a root) — third pass
+
+**Verdict: I would take this as it stands.** All acceptance criteria are met, the full gate is green in this container, the review nits from run f0d988f60843 were applied correctly and nothing else moved. Two non-blocking notes and one hand-off warning are at the bottom.
+
+Method note: this container's git metadata is broken (`.git` gitfile points at `/home/cfrench/...`, `GIT_DIR` at a nonexistent `/repo.git/...`), so no literal diff. I identified the change set by mtime — `src/project_roots.go`, `src/project_roots_test.go` (new), `src/project.go`, `src/config.go`, `src/cmd_project.go`, `src/config_levels_test.go`, `deploy/machine-config.example.yaml` — exactly what the submission names, and read those whole plus every helper they lean on (`dirIdentity`, `absProjectPath`, `resolveMountSource`, `serverNode`, `holdsNoProjectConfig`, the test helpers).
+
+## 1. Does it do what the ticket asked, criterion by criterion
+
+- **New setting `server.projectsRoots`, expands like `docker.mounts` and not like `git.worktreeDir`, documented in `deploy/machine-config.example.yaml`** — Yes. `expandProjectsRoot` (project_roots.go:108) mirrors `resolveMountSource` (config.go:1718) shape for shape — trim, `~`/`~/` → `os.UserHomeDir`, clean — and is deliberately *stricter*: a relative entry is refused rather than left for a run, with the machine-file-has-no-base justification stated inline. Field at config.go:982 with a full doc comment; expanded at load in `resolvePathsIn` (config.go:1596-1607) with index-named refusals; added to `serverSettings` (config.go:788) so a project's file naming it is refused; the example YAML documents it with `~/src` + `/srv/orc.dev` and the full semantics, and the machine-only-settings sentence there now correctly lists six.
+- **Outside-every-root refusal names path, roots and setting; non-zero exit; nothing created** — Yes. `gateWithinRoots` (project_roots.go:158) names all three plus the machine file, and prints the roots *expanded*. The gate stands in `addProjectUnder` (project.go:592) above both writes of the command (`ensureProjectMailbox`, `machine.save`); everything before it reads only. `TestProjectAddOutsideEveryRootIsRefusedWithNothingCreated` asserts exit 1, stderr naming, the prefix-trap sibling (`/x/projects-app` vs `/x/projects`), and `assertNothingCreated` — no `tickets/` parent, no subdirs, no list entry, machine file byte-untouched.
+- **Containment on `filepath.Clean` + symlinks resolved over the existing part** — Yes, on both sides: candidate and each root go through the existing `dirIdentity` (project_faults.go:222, `EvalSymlinks` with nearest-existing-ancestor fallback), prefix compare has a separator boundary. Real filesystem-vs-string proofs exist: `double dot` (cleaned path *exists* outside the root, refused by the ring, refusal names the cleaned path) and `symlink out` (link inside, target outside, refused). The ticket's own `orc.dev/../` shape is also tried; as the previous review noted, that subtest refuses at the `os.Stat` step rather than the ring (the cleaned path doesn't exist) — the test's own comment says so, and the two load-bearing subtests beside it are genuine. Acceptable.
+- **Unset: CLI as today, operator tool refuses naming the setting** — CLI half: tested, exit 0, default mailbox made, list untouched by the refused networked add. Operator *endpoint*: does not exist in this tree (only MCP tool is `SubmitResults`; the mux serves `/reload` and `/solo`), so it is delivered as the tested seam `addProjectUnder(dir, networkedProjectAdd)`. The ticket itself attributes the endpoint to `serve-an-operator-mcp-endpoint`; delivering the pre-decided, tested rules here is the right scope, and both prior runs flagged the gap honestly.
+- **Inside root, no `config.yaml`: CLI keeps today; tool refuses unless it means it; accepted reply names the default mailbox** — Yes. CLI: exit 0 with `created` lines naming all three dirs (tested on stdout). Networked: refused naming `config.yaml` and the three paths it would make, nothing created; `.acceptingDefaultMailbox()` passes and `res.NoProjectConfig`/`res.DefaultMailbox` carry the whole three-path mailbox; a configured directory needs no assent. A directory whose config *exists but will not load* is deliberately not gated (that is `Mailbox.ConfigProblem`'s to say) — defensible reading of the criterion, and see the hand-off warning below.
+- **`list` and `remove` unchanged, work outside every root** — Yes. Grep confirms `projectsRoots` is read only on the add path; `TestProjectRemoveAndListOfAPathOutsideEveryRootStillWork` covers both verbs on an entry the ring no longer covers.
+- **The enumerated test list** — all present and passing: inside a root (incl. second-listed root and root-as-itself); outside refused with absence proven by directory asserts; `..` and symlink from inside a root; `~` expanded and a literal `~` dir not home; unset split CLI-vs-tool; remove outside roots works; plus shape refusals (scalar, mapping entry, relative, empty) at both readers — the loader and the command's own document reader.
+
+## 2. Is it correct
+
+Ran from `src/` on the read-only tree, caches under `/tmp`, nothing written (verified afterwards: `find -newer` shows only the seven changed files, no new files, no build artifacts — `go build ./...` with multiple packages discards executables):
+
+- `go build ./...` — pass
+- `go vet ./...` — pass
+- `gofmt -l .` — prints nothing
+- `go test ./...` — **all green**: `ok github.com/CalebFrench 221.8s`, docker and task packages ok, including `TestSuitePassesUnderAmbientGitEnv`. The two environmental failures the coder reported (stamp test via broken git metadata) do not reproduce here — same as the previous review found.
+- Targeted `go test -race` over the whole roots test set — ok.
+
+The three nits from the prior review are applied and are exactly the three claimed: `settingLevel`'s comment is un-numbered ("The server's settings are all exact leaves"), `config_levels_test.go` says "The same six", and the exit-1 enumeration in `cmd_project.go` now names "a path outside every `server.projectsRoots`". No test asserts on those strings; the behavior is untouched. The "There are five" in the `OrcAiConfig` block was correctly left alone (restart-settings list).
+
+Touched files are exactly what the ticket implies; `config_levels_test.go` is forced by adding a sixth entry to `serverSettings` (the table test iterates the map). Nothing unrelated changed.
+
+## 3. Is it written like this codebase
+
+Yes. The new files carry the house's why-here-in-this-order headers; refusals speak in setting-and-file names and send the reader to the file that would have allowed it (including the networked refusal's "or have a person type orc.ai project add <path>"); the rules-struct comment explains why assent comes through a method rather than a rebuildable literal; tests assert with quoted error fragments and the `assertNothingCreated` helper states the harm it proves. The example YAML's prose matches the register of its neighbors.
+
+## Notes for whoever next touches these files (non-blocking)
+
+1. **Hand-off warning, most important item:** the operator-endpoint ticket must wire `addProjectUnder(dir, networkedProjectAdd)` — not `addProject`, which is keyboard rules and has no roots-required or no-config gate — must call `.acceptingDefaultMailbox()` and print `res.DefaultMailbox`, and must surface `res.Mailbox.ConfigProblem`, since a directory holding a config that exists-but-won't-load is intentionally *not* gated by `gateProjectConfig` and the default-mailbox surprise reaches the message-reader through that side door otherwise. This is written in the coder's submission; it needs to travel into the `serve-an-operator-mcp-endpoint` ticket itself.
+2. The literal-`~` half of the tilde test is slightly indirect: the candidate `<elsewhere>/~/proj` fails because it stands under no root, which proves root-side expansion (the refusal prints `$HOME/src`) rather than constructing a literal `~` directory at `$PWD` against a `~`-written root. `expandProjectsRoot`'s refuse-relative-after-expand plus the loader's relative-entry test cover the underlying behavior by construction, so this is a test-shape nuance, not a hole.
+3. Gray zone already twice-noted and deliberately kept: `projectsRoots: []` written explicitly equals unset (no ring for the keyboard CLI), unlike `mailbox.taskExt` which refuses an explicit empty list. Stated in `gateWithinRoots`'s comment; the ticket only specced unset; fine to leave. Likewise the networked refusal of an already-listed path outside the ring says "outside every root" rather than "already listed" — ring-before-list is commented as intentional.
+
+## State handed on
+
+Tree is byte-for-byte what I was handed (read-only mount; I ran only build/vet/gofmt/test/-race, all artifacts to `/tmp`). Changes remain uncommitted — the seven files above for the commit agent. Everything gates green.

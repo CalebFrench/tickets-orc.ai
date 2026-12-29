@@ -14,6 +14,8 @@ history:
     exit: 0}
   - {run: 0ebddbcf9e6e, agent: coder, start: "2026-12-29T05:35:28.681340015Z", end: "2026-12-29T06:24:48.973504798Z",
     exit: 0}
+  - {run: e0b7064e7f78, agent: review, start: "2026-12-29T06:24:50.869068565Z", end: "2026-12-29T10:27:51.423183139Z",
+    exit: 143, timeout: 4h0m0s}
 ---
 # give task new the ticket's text
 
@@ -223,3 +225,13 @@ The review's finding is right: the "read back as a header, and the ticket claime
 ### For the next agent (the commit)
 
 The whole ticket's change is six files: `src/cmd_task.go`, `src/cmd_task_body_test.go`, `src/task/new.go`, `src/task/plan_test.go`, `src/task/templates/new.md.tmpl`, and `src/task/frontmatter_test.go`. Nothing is committed. The stamp test will fail again in an agent container for lack of a git repository and will say so with exit 128 from `git rev-parse` — that is the environment, not this change. The tree is clean otherwise: no scratch files, no `.wtest`, and `bin/` holds nothing.
+
+---
+
+# orc.ai (timeout) - e0b7064e7f78
+
+Timed out after 4h0m0s of wall clock, against the 4h0m0s deadline agents.review.timeout gives this agent's runs. The container was stopped with SIGTERM and, still running, killed 10s later, so the exit code the history records is the kill's rather than an answer. It was asked at the deadline to submit what it had within 3m0s and to start nothing new, and that window ended with nothing submitted.
+
+Agent: review
+Run: e0b7064e7f78
+Log: /home/cfrench/src/orc.dev/orc.ai/logs/give-task-new-a-ticket-body-0fe3acf4/review-e0b7064e7f78.log
