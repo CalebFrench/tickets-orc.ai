@@ -1,0 +1,53 @@
+---
+id: limit-project-add-to-a-root-c9bdae2f
+agent: human
+priority: 5
+---
+# limit project add to the directories projects live in
+
+## Description
+
+`project add <path>` refuses a path that does not exist. A path that *does* exist and is merely not
+a project is added anyway: the config problem prints as a warning, the default mailbox directories
+are used, `blocked/`, `active/` and `complete/` are created inside it, and the command exits 0. At a
+keyboard that is generosity, and the person who typed it can see the warning and go look.
+
+`serve-an-operator-mcp-endpoint` puts that command behind a network call made by a model reading a
+text message, with no `project remove` on that surface to undo it. *Watch ~/src/orc.dev* sent to a
+model that mis-types one letter creates three directories in whatever stale checkout happened to be
+named, and the server starts polling it. There has to be an answer to "where may a project be
+opened" that is not "anywhere the caller can name".
+
+## Acceptance criteria
+
+- A new machine-config setting, `server.projectsRoots`: the directories a project may be added from.
+  Its values expand like `docker.mounts` sources and not like `git.worktreeDir`, whose own comment is
+  the warning - *Absolute, because this setting is not expanded - a leading `~` arrives as a
+  directory literally named `~`* - because a root is a thing a person writes by hand. Documented in
+  `deploy/machine-config.example.yaml`.
+- `project add` of a path outside every root is refused: the error names the path it was given, the
+  roots it was checked against, and the setting that would allow it. Exit non-zero and **nothing
+  created anywhere** - no mailbox directories, no list entry.
+- The test is made on `filepath.Clean` of the absolute path with symlinks resolved over the part of
+  it that exists. `~/src/orc.dev/../notes` is inside `~/src` to a string compare and outside it to
+  the filesystem, and a ring that only a string agrees with is decoration.
+- **Unset means the CLI behaves as it does today and the operator tool refuses**, naming
+  `server.projectsRoots` in its error. A machine that has never heard of this setting must not be one
+  where a phone can open a project in an arbitrary directory; the default that keeps the old
+  behaviour is fine for a command a person runs and wrong for one that answers a message.
+- A directory that is inside a root but has no `config.yaml` keeps today's warning on the CLI, and is
+  refused by the operator tool unless the call says it means it - and when it does, the reply names
+  the default mailbox it is about to create, because "it used the default mailbox directories" is the
+  part nobody reads until it is too late.
+- `project list` is unchanged, and so is `project remove`: both keep working with paths outside every
+  root, since neither creates anything and refusing a *remove* would strand an entry nobody can take
+  off the list without a config edit.
+- Tests: a path inside a root added; outside every root refused with nothing created (prove the
+  absence by asserting no directory exists after); `..` and a symlink both tried from inside a root;
+  `~` expanded and a literal `~` directory not accepted as the home directory; roots unset behaving as
+  today for the CLI and refusing for the tool; and a `project remove` of a path outside every root
+  still working.
+
+## Plan
+
+_Agents append their results here as they work._
