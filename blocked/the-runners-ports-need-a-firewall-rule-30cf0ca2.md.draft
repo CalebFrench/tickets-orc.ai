@@ -1,0 +1,30 @@
+---
+id: the-runners-ports-need-a-firewall-rule-30cf0ca2
+agent: human
+priority: 5
+---
+# the runner's ports need a permanent rule on fwd1
+
+## Description
+
+fwd1's firewall accepts only what it names, so containers could not reach the host at all: 8765 (an
+agent submitting results) and 8192 (every model call) were both refused, and a run died with an empty
+log and `stopped without submitting`. Both are open right now **by hand, on the running box**:
+
+    iptables -I INPUT -i docker0 -p tcp --dport 8765 -j ACCEPT
+    iptables -I INPUT -i docker0 -p tcp --dport 8192 -j ACCEPT
+
+**Both vanish on reboot**, and the runner comes up unable to run anything.
+
+## Acceptance criteria
+
+- The same two allowances, in `/etc/nixos` on fwd1, as `networking.firewall.extraInputRules` with
+  `-i docker0 -p tcp --dport <port> -j ACCEPT`. Not `allowedTCPPorts`, which would put them on the
+  public interface.
+- Proven by a reboot. An unproven firewall rule is a note that says the box works.
+- orc.man is a container on that box too, so the operator endpoint will need this same treatment:
+  keep the runner's ports as one set, not one rule remembered at a time.
+
+## Plan
+
+_Agents append their results here as they work._
