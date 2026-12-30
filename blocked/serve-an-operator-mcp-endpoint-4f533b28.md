@@ -1,11 +1,12 @@
 ---
 id: serve-an-operator-mcp-endpoint-4f533b28
-agent: review
+agent: coder
 priority: 5
 depends-on:
   - print-a-ticket-and-its-submissions-705d9154
   - give-task-new-a-ticket-body-0fe3acf4
   - limit-project-add-to-a-root-c9bdae2f
+decisions: 1
 history:
   - {run: a3f3a9839b07, agent: coder, start: "2026-12-29T23:55:03.905601652Z", end: "2026-12-30T02:52:39.988259118Z",
     exit: 0}
@@ -13,6 +14,12 @@ history:
     exit: 0}
   - {run: 4e1583993157, agent: review, start: "2026-12-30T03:44:40.642486879Z", end: "2026-12-30T04:06:52.179151206Z",
     exit: 0, goal_completed: false}
+  - {run: 0f315213d406, agent: coder, start: "2026-12-30T06:17:18.58295346Z", end: "2026-12-30T06:57:02.447850375Z",
+    exit: 0}
+  - {run: a119b82c5720, agent: review, start: "2026-12-30T06:57:03.694330984Z", end: "2026-12-30T07:10:43.705695989Z",
+    exit: 0}
+  - {run: 65add17e5a06, agent: coder, start: "2026-12-30T07:10:47.23191658Z", end: "2026-12-30T07:12:07.660986866Z",
+    exit: 143, cancelled: true}
 ---
 # serve an operator MCP endpoint
 
@@ -286,3 +293,142 @@ saying `docker.mounts[].source` is not part of `runReachableDirs`, and why, is t
 
 `server.go` stays untouched. Do not commit - the container cannot, and the tree is the change. Gate:
 build, vet, gofmt, `go test ./...`, and `-race` over the operator tests.
+
+---
+
+# coder - 0f315213d406
+
+## Review round complete — all F items and the accepted J items landed
+
+### F1 — `complete` says "did not move" in the first line, chosen by marker
+- `src/cmd_complete.go`: the ticket-move failure after a merged, green-checked completion now returns a marked error, `ticketLeftInBlocked`, whose message carries where `main` landed (`cmd_complete.go:304`, type at `:726`). An unmarked error there could be read as "not merged", which is what the comment now says.
+- `src/operator_tools.go`: new `ticketDidNotMove(err)` (`errors.As`, not substring), and a branch before the generic refusal whose first line is `Merged, but the ticket did not move: main holds the work and <ref> is still in blocked/.` The stale comment on the `code != 0` branch is corrected (by then the ticket has moved; that branch reports cleanup-only leftovers).
+- New test `TestOperatorCompleteSaysTheTicketDidNotMoveInTheFirstLine` follows the review's repro shape: the move is made to fail for real (a pre-existing frozen destination beside `complete/`, which `freeze` refuses whatever the uid), and the test asserts the first line says merged-but-did-not-move and not "Not merged", that `main` advanced, that the ticket is still in `blocked/` and not in `complete/`, and that the underlying error carries `ticketLeftInBlocked` and does not satisfy `rolledBack`.
+
+### F2 — `project_add` asserts the real reload outcome
+- `TestOperatorProjectAddNeedsTheAssentAndSaysWhatTheServerDid` no longer accepts either branch; against the bare holder it requires the exact fallback `The running server is watching gamma.`, with a comment on why accepting `watching`-or-`took` proved nothing (refusals mention watching too).
+- New `TestOperatorProjectAddTellsTheCallerWhatTheRunningServerDid` runs a real `projectServer` (mailbox stubbed): a healthy add must say `took gamma on`, and an add whose reload refuses — a `refusingReload` wrapper around that same real server, breaking the machine file and restoring it — must say `refused to reload` beside `Added` and the new path.
+
+### F3 — the fixture stops sharing a log directory
+- `opProjectConfig` now uses a per-project `agent.logDir: ./logs` (with the reason in its doc comment), so an otherwise-clean machine list no longer carries a set-level fault and tests can assert the absence of fault words.
+- The deliberate share now exists where it is the subject: new `TestOperatorProjectListSaysASetLevelFaultWithTheNameOnIt` puts `delta` on `alpha`'s log directory and asserts the `not served: … agent.logDir` line, while `alpha` — first in list order — keeps its directory and stays clean. The token-reachability test's hand-appended second `agent:` block (invalid YAML patch) is replaced by an in-place rewrite of the fixture with a guard that the pattern still exists.
+
+### F4 — `project_list` keeps the name on faulted lines
+- Faulted projects print `  name  /path` with the fault indented beneath, so "name a project by the first word on its line" stays true for them; the tests assert the faulted line still starts with name and path (`projectLine` helper) and that a clean line is exactly name + path.
+
+### F5 — the two small test rows
+- `TestSettingLevelOfClassifiesEachSetting` gains `{"server.operatorPort", serverLevel}` and `{"server.operatorTokenFile", serverLevel}`.
+- `server.operatorPort` restart-only coverage: `TestMachineReloadRefusesAnOperatorPortThatWouldMove`. A table row in the existing project-holder test cannot carry it — every project config is deliberately stripped of the two operator settings as it loads, so a project reload never sees the setting move — so the refusal is asked of a real `newServerConfigHolder`: a file that gains an operator port is refused with 409, the reason names `server.operatorPort` with `changes from` and `restart`, and the live config keeps serving unchanged. The comment records why this belongs to the machine's holder.
+
+### F6/F7/F8 — docs
+- `src/config.go`: the restart-only list is "six", with `server.operatorPort  it is a bound socket too, and no reload opens a listener`; `src/reload.go`'s matching comment corrected to six.
+- `AGENTS.md`: the token paragraph now separates what the loader refuses (relative path, inside a run-reachable directory, half endpoint, one port for both doors) from what is asked of the file when the listener opens and on every request (missing, non-regular, group/world-readable, not exactly one line — refuses startup, then closes only that door without restart while the run-facing port keeps answering).
+- `AGENTS.md`: the false "writes nothing below `server.projects`" is now "No operator tool takes a path below `server.projects` as an argument", with the `project_add` exception stated and gated by `server.projectsRoots`.
+- J3 done in the same paragraph: `docker.mounts[].source` is deliberately not a guarded directory, with the reason — guarded directories are what a run reaches by being a run; a mount is a line the operator wrote, so mounting the key's own directory is a hand-written leak, not a missed guard.
+
+### J1, J2 — kept knowingly, per the review's own conditions
+- J1: `taskSend`'s agent-existence check was not pushed into the CLI; no CLI test was touched and they are green.
+- J2: the three completion markers stay three named one-question helpers (`rolledBack`, `mergeWasLeftInMain`, `ticketDidNotMove`); unifying them would trade readable questions for a generic `errors.As`, and the already-in-main case is a code-0 success read off output, so marker-izing it is not cheap.
+
+### Gates (run from `src/`)
+- `gofmt -l .` — empty. `go vet ./...`, `go build ./...` — clean.
+- `go test -count=1 ./...` — all green except `TestBuiltBinaryCarriesTheStamp` and its rerunner `TestSuitePassesUnderAmbientGitEnv`, which fail environmentally, not from this change: this worktree's git dir is unreachable in the container (`git rev-parse HEAD` → `fatal: not a git repository: '/repo.git/worktrees/…'`, rc 128), and that test computes its expected stamp from `git -C .. rev-parse HEAD` with no skip for a present-but-broken `.git`. The suite with exactly those two skipped passes everywhere: `go test -count=1 -skip 'TestBuiltBinaryCarriesTheStamp|TestSuitePassesUnderAmbientGitEnv' ./...` → ok (root, docker, task).
+- `go test -race -count=1 -run 'Operator|AgentEndpoint|Completion|Complete|Serve|Reload|MachineReload|Project' .` → ok.
+- `src/server.go` untouched by this session (mtime precedes every edit here).
+
+### Not done
+- No commit: git is unusable in this container (worktree gitdir unreachable), as noted above.
+
+---
+
+# review - a119b82c5720
+
+# Review: `serve-an-operator-mcp-endpoint-4f533b28` (round 2)
+
+## Verdict
+
+**Take it.** Everything the ticket asked for is present, every held finding (F1–F8) from review 4e1583993157 is fixed the way that review said, and the whole gate passes apart from two tests that fail for the environment and not the change. Two things for the next hand: delete the stray `/work/.wtest` before anything commits, and know that `TestBuiltBinaryCarriesTheStamp` / `TestSuitePassesUnderAmbientGitEnv` are red here for the documented gitdir reason.
+
+## How this was reviewed
+
+`/work` is mounted read-only (`ro` in `mount`), git is unreachable (`/work/.git` names `/repo.git/worktrees/…`, and `/repo.git` is a 31-byte file here, not a git directory), so there is no diff to run: the mounted tree *is* the change and it was identified by mtime — `src/operator.go`, `src/operator_tools.go`, `src/operator_test.go` (new), `src/cmd_complete.go`, `src/cmd_task.go`, `src/config.go`, `src/config_levels_test.go`, `src/main.go`, `src/reload.go`, `src/reload_test.go`, `AGENTS.md`, both `deploy/*.example.yaml`. Nothing else. `src/server.go` and every CLI test file are at their baseline mtimes.
+
+I changed nothing: all gates ran on a `/tmp` copy which is deleted; `/work` is byte for byte as handed (checksums taken, `find -newer` re-checked at the end — only the coder's own edits are newer than AGENTS.md).
+
+Gates, run from `src/` on the copy:
+
+- `go build ./...` — rc 0
+- `go vet ./...` — rc 0
+- `gofmt -l .` — prints nothing
+- `go test -count=1 ./...` — the root package FAILS on exactly two tests: `TestBuiltBinaryCarriesTheStamp` (`version_test.go:124: git rev-parse HEAD: exit status 128`) and `TestSuitePassesUnderAmbientGitEnv`, which re-runs the suite and inherits it. I reproduced the cause: `git rev-parse HEAD` in this tree answers rc 128 because the worktree gitdir is outside the container. The previous review saw these *skip* only because its mount refused the `bin/` probe before the git call was reached. Neither test file is touched by this change, and this is exactly what the ticket's operator note says not to spend a run on.
+- `go test -count=1 -skip 'TestBuiltBinaryCarriesTheStamp|TestSuitePassesUnderAmbientGitEnv' ./...` — ok (root 113.6s, docker, task).
+- `go test -race -count=1 -run 'Operator|AgentEndpoint|Completion|Complete|Serve|MachineReload' .` — ok, no races.
+- `-v` over `Operator|AgentEndpoint|Completion|Complete|Serve|Reload|MachineReload`: every operator test **passes, none skips** — including `TestServeOpensTheOperatorDoorOnItsOwnPort` (the child is a test-binary re-exec, so its 0.07s is real).
+
+## Against the acceptance criteria, one at a time
+
+| Criterion | Verdict |
+|---|---|
+| Second listener, own port, fresh `*mcp.Server` per request, operator tools only; **no tool added to the agent server** | met — `newOperatorServer` binds its own `http.Server` behind `operatorGate`, `nil` when `server.operatorPort` is unset, bound before the mailbox, fatal on a busy port; `mcp.NewStreamableHTTPHandler`'s factory builds `newOperatorMCPServer(newOperatorTools(...))` per session. `server.go` untouched — verified by mtime |
+| Agent tool list still exactly `SubmitResults`, and a test says so | met — `TestAgentEndpointStillOffersOnlySubmitResults`, and over a real TCP socket in the serve test *both with and without* the operator token presented to the run port |
+| Bearer token from a config-named file, mode `0600`, outside the repository | met — `operatorToken` (regular file, `perm&0o077`, exactly one non-empty line, re-read per request); `validateOperatorEndpoint` refuses relative paths, containment by directory identity, half endpoints, one port for both doors; the example config puts it at `~/.config/orc.ai/operator.token` |
+| **Token reaches no run** — value and file path, every agent of every listed project | met — `stripOperatorEndpoint` at the single `loadLayers` site (config.go:1362); `TestOperatorTokenReachesNoRunOfAnyProject` plans every agent of every listed project and checks the config via `configDiff` and `yaml.Marshal`, the plan's prompt, workSource and full container spec (`specWords`: Cmd/Env/Entrypoint/ExtraHosts/Mounts/Labels/Image/WorkDir/User), plus the written `mcp.json`/`models.json`; it also asserts the *server's own* config kept the endpoint, so stripping cannot pass by deleting it everywhere. The serve test repeats the mcp.json assertion against a real child `serve` |
+| Missing / wrong / revoked tokens, one byte-identical refusal | met — one `refuseOperator`, `subtle.ConstantTimeCompare`, faults logged only and never differentiated; `TestOperatorAuthRefusalsAreByteIdentical` compares bodies byte for byte across all three and through a live rotation; the serve test compares the raw socket answer to `operatorAuthRefusal` exactly |
+| Exactly the eleven named tools, each a call into the CLI's path | met — `operatorToolNames` + `register`; each tool has at least one test driving the real command path (`statusOne`, `writeTaskDraftBody`, `showTask`, `undraftTask`/`approveTask`, `sendTask`, `cancelTask`, `completeTask`, `removeTaskNoAsk`, `watchTask`, `readListedProjects`, `addProjectUnder`) |
+| Every call names its project, accepted only from `server.projects`; refusal carries the checked list | met — `o.project()` by name/absolute path/`~`-path, name collisions refused, off-list directories with a real config still refused; `TestOperatorToolsRefuseAProjectThatNotOnTheMachinesList` walks all nine project-taking tools; `project_add` goes through `networkedProjectAdd` (the roots gate) |
+| CLI `<ref>` resolution, patterns included, except `task_remove` full-id-only | met — shared `refProject`/`resolveOne`; `notAFullID` rejects pattern characters and a missing minted tail; the pattern refusal test asserts nothing was deleted |
+| `watch` requires a timeout; a timeout is a state, not a failure | met — absent, blank, unparseable and ≤0 all refused; `watchExitTimeout` answers `said`, and the test proves the wait really elapsed (`took >= 1500ms`) and the claimed ticket is untouched |
+| `project_add` reloads and says what the server did | met, now properly tested — see F2 below |
+| Prose for a phone; `complete` names its outcome in the first line | met — see F1 below; `heading` carries project and path on every answer |
+| Both ports logged at startup, named | met — and the serve test asserts each line with its own number, the token file named on the operator line, and that the run-facing line *never* carries the operator port |
+| The required tests | all present and passing: the two tool lists, the token-in-no-run test, the three byte-identical refusals, the unlisted-project refusal, `task_remove` refusing patterns, `watch` refusing a no-timeout call, one test per tool against the real command path |
+
+## The held findings, each re-checked
+
+- **F1 fixed.** `cmd_complete.go:304` now wraps the post-check ticket-move failure in `ticketLeftInBlocked` (type at `:720`, same shape as the existing markers); `operator_tools.go` classifies with `ticketDidNotMove(err)` before the generic branch, and the first line is `Merged, but the ticket did not move: main holds the work and <ref> is still in blocked/.` The test `TestOperatorCompleteSaysTheTicketDidNotMoveInTheFirstLine` keeps the review's repro shape — the move made to fail *for real* by a pre-existing `<id>.md.frozen` directory in `complete/` (I checked `freeze`: it `os.Stat`s the destination and refuses whatever the uid — sturdier than the chmod repro the review suggested, and needed if a runner is root) — and asserts the first line, that `main` advanced, that the ticket stayed in `blocked/`, and that the error carries the marker and not `rolledBack`. The stale comment on the `code != 0` branch is corrected and the correction is true: by then the ticket has moved.
+- **F2 fixed.** `TestOperatorProjectAddNeedsTheAssentAndSaysWhatTheServerDid` now demands the exact fallback sentence `The running server is watching gamma.` (bare holder, no `Watched` reported), and the new `TestOperatorProjectAddTellsTheCallerWhatTheRunningServerDid` drives one add through a real `projectServer` (mailbox loop stubbed) asserting `took gamma on`, and one through `refusingReload` asserting `refused to reload` beside `Added` and the new path. The assertions key on one branch each — a refusal can no longer pass them.
+- **F3 fixed.** `opProjectConfig` gives each project its own `agent.logDir: ./logs`, the fresh-machine list test asserts the *absence* of fault words, and the deliberate share now exists only in `TestOperatorProjectListSaysASetLevelFaultWithTheNameOnIt` (delta on alpha's logs; alpha keeps its directory by list order; the rewrite is guarded against the pattern silently missing). The token-reachability test's invalid appended-YAML patch is likewise replaced by a guarded in-place rewrite.
+- **F4 fixed.** `projectList` prints `  name  path` for every entry with the fault indented beneath; `projectLine` asserts the faulted line starts with name then path, and the clean line is exactly two words.
+- **F5 fixed.** `config_levels_test.go:144-145` has both operator keys at `serverLevel`; `TestMachineReloadRefusesAnOperatorPortThatWouldMove` (reload_test.go:737) asks the refusal of a real `newServerConfigHolder` — 409, names `server.operatorPort` with `changes from` and `restart`, live port unmoved — and the fixture carries the endpoint only when a test turns it on. The comment's reason a project-holder row cannot carry it is correct: project configs are stripped of both settings, so a project reload never sees the setting move.
+- **F6 fixed.** `config.go` says "There are six" with the `server.operatorPort` row in column; `reload.go`'s header comment and `restartOnly` agree.
+- **F7 fixed.** AGENTS.md now separates loader refusals (relative, inside a reachable directory, half endpoint, one port twice) from what the file is asked when the listener opens and on every request (missing, non-regular, loose mode, not one line) — startup-fatal versus closes-only-that-door.
+- **F8 fixed.** "No operator tool takes a path below `server.projects` as an argument" is the claim now, with the `project_add` exception and its `server.projectsRoots` gate stated. And J3's sentence — `docker.mounts[].source` deliberately not guarded, why — is in the same paragraph.
+- **J1/J2** kept knowingly, which the operator's instruction allowed: J1's agent check sits in `taskSend` with its comment and its test (refusal says the configured agents, and nothing moves), no CLI test touched; J2 keeps three named one-question marker helpers. Both defensible as instructed.
+
+## Notes (none blocking)
+
+1. **Delete `/work/.wtest`.** A 0-byte writability probe the coder's run left at 06:17. Unlike `bin/`, it is *not* gitignored, so it would ride into the commit. I could not remove it — my mount is read-only. This is the one piece of housekeeping before `complete`.
+2. **Nit, `deploy/machine-config.example.yaml` (~lines 55-60):** it lists "a file that is not there, one readable by anyone but its owner" among the things `operatorTokenFile` is "refused" for, alongside the genuinely load-time faults, without the loader/listener split F7 drew into AGENTS.md. Not false — it names no moment — but if the next agent is in that file anyway, one clause mirroring AGENTS.md would close it. Leave it otherwise.
+3. **The two environmental test failures are real here, not skips.** On any container where `bin/` is writable and the gitdir is unreachable, `go test ./...` is red on `TestBuiltBinaryCarriesTheStamp` and its re-runner. This ticket is not obliged to fix it, but the project eventually should: a present-but-unreachable `.git` deserves the same skip as a missing `bin/`, or the completion gate (`checks.run` in a container built the same way) could meet it.
+4. Scope is exactly the declared files plus the two test files F5 needed; the CLI seams in `cmd_task.go` (`sendTask`/`refUnresolved`/`removeTaskNoAsk`/`removeTaskAsking`) keep the same refusal order and exit codes — the CLI's own untouched tests pass — and `cmd_complete.go` adds marker types around existing messages with no text or code changes.
+5. Style matches the tree: the why-comments in the local voice, refusals naming the setting and the way out, `said`/`refused`/`wantSaid`/`wantRefusal`, the new fixtures documented the way the old ones are. The operator files read like they were always there.
+
+## What the next agent needs
+
+Nothing to fix in the code. Before completing: `rm /work/.wtest`, then commit the tree on the branch (this container and the coder's could not reach git), and expect `checks.run` on the merged tree on the real host to pass — the four gate commands are green here, and the only two red tests are the unreachable-gitdir pair that fails identically for every container run of this checkout.
+
+---
+
+# orc.ai (cancel) - 65add17e5a06
+
+Cancelled: the container was stopped from outside the run - SIGTERM, and, still running, killed 10s later - so the exit code the history records is the stop's rather than an answer. The ticket is back in the blocked directory for a person to read it and send the run again.
+
+Agent: coder
+Run: 65add17e5a06
+Log: /home/cfrench/src/orc.dev/orc.ai/logs/serve-an-operator-mcp-endpoint-4f533b28/coder-65add17e5a06.log
+
+---
+
+## Completed by the operator at 9928ee5
+
+The second review took it, and then the workflow handed it to a coder to do two things no container
+can do: `rm` a 0-byte writability probe, and commit. So that run was cancelled and the tree was
+committed on its branch here, where git is reachable - 13 files, 3533 insertions, the whole change as
+the review found it, with `/work/.wtest` gone (the cancelled run had already removed it).
+
+Checks on the merged tree, on the host: `go build ./...`, `go vet ./...`, `gofmt -l .` clean, and
+`go test -count=1 ./...` **passes whole**, which includes `TestBuiltBinaryCarriesTheStamp` and
+`TestSuitePassesUnderAmbientGitEnv` - the two the review reported red for the documented reason. They
+are red in a container and green on a host, and nothing else.
+
+`deploy/machine-config.example.yaml`'s nit was left alone as the review said it could be.
