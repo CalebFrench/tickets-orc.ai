@@ -1,11 +1,14 @@
 ---
 id: serve-an-operator-mcp-endpoint-4f533b28
-agent: human
+agent: coder
 priority: 5
 depends-on:
   - print-a-ticket-and-its-submissions-705d9154
   - give-task-new-a-ticket-body-0fe3acf4
   - limit-project-add-to-a-root-c9bdae2f
+history:
+  - {run: a3f3a9839b07, agent: coder, start: "2026-12-29T23:55:03.905601652Z", end: "2026-12-30T02:52:39.988259118Z",
+    exit: 0}
 ---
 # serve an operator MCP endpoint
 
@@ -89,3 +92,40 @@ exists but will not load is deliberately *not* refused by `gateProjectConfig`, s
 ## Plan
 
 _Agents append their results here as they work._
+
+---
+
+# orc.ai - a3f3a9839b07
+
+Stopped without calling SubmitResults, after 2 nudge(s), so nothing it did reached the user. The run is recorded as a failure.
+
+Its log: /home/cfrench/src/orc.dev/orc.ai/logs/serve-an-operator-mcp-endpoint-4f533b28/coder-a3f3a9839b07.log
+
+---
+
+## Where the run that died left it, written by the operator
+
+`a3f3a9839b07` stopped mid-sentence - the last three thinking blocks are `Now`, `I`, `Let` - after
+two nudges, well inside its deadline. A session running out of room, not out of time. Nothing was
+committed: the branch `serve-an-operator-mcp-endpoint-4f533b28` has **no commits**, and the work is
+uncommitted in `~/.orc.ai/worktrees/serve-an-operator-mcp-endpoint-4f533b28`.
+
+What is there: `src/operator.go` (300 lines), `src/operator_tools.go` (774), `src/operator_test.go`
+(1262), and edits to `AGENTS.md`, `deploy/machine-config.example.yaml`,
+`deploy/project-config.example.yaml`, `src/cmd_task.go`, `src/config.go`, `src/main.go`,
+`src/reload.go`.
+
+The three tests that decide whether this is safe were **passing** when it stopped:
+`TestOperatorTokenReachesNoRunOfAnyProject`,
+`TestOperatorTokenStaysOutsideAProjectsReachableDirs`,
+`TestOperatorEndpointSettingsAreTheMachinesAndAreChecked`.
+
+Two tests are red, and **neither is this ticket's**:
+
+- `TestBuiltBinaryCarriesTheStamp` fails `git rev-parse HEAD: exit status 128`, because the tree
+  mounted at `/work` is a submodule worktree whose gitdir is outside the mount. It fails for every
+  coder run in a container, and skips in reviews, which is why it looks green from the judge's side.
+- `TestSuitePassesUnderAmbientGitEnv` re-runs the suite and so inherits the above, at ~115 s a go.
+
+Do not spend the run on either. **First move: commit what is in the worktree**, on the branch, before
+anything else, so the next interruption costs nothing. Then finish, gate, and submit.
